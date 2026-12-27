@@ -3,6 +3,9 @@ import json
 import os
 from contextlib import asynccontextmanager
 import logging
+import io
+import re
+import zipfile
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -103,3 +106,87 @@ async def export_project(project_id: int, user: dict = Depends(current_user), db
     content = json.dumps(json.loads(project.payload), ensure_ascii=False, indent=2)
     return Response(content=content, media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="frameflow-{project_id}.json"'})
+
+@app.get("/api/projects/{project_id}/export.zip")
+async def export_project_zip(project_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    project = await get_owned_project(db, project_id, str(user["id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+
+    package = json.loads(project.payload)
+    scenes = sorted(package.get("scenes", []), key=lambda scene: scene.get("number", 0))
+    characters = package.get("characters", [])
+
+    def clean(value):
+        return str(value or "").strip()
+
+    story_lines = [
+        clean(package.get("title")),
+        "=" * max(8, len(clean(package.get("title")))),
+        "",
+        clean(package.get("logline")),
+        "",
+        f"Формат: {clean(package.get('aspect_ratio'))}",
+        f"Стиль: {clean(package.get('style_guide'))}",
+        "",
+        "ПЕРСОНАЖИ",
+        "----------",
+    ]
+    for character in characters:
+        story_lines.extend([
+            f"\n{clean(character.get('name'))}",
+            f"Внешность: {clean(character.get('fixed_appearance'))}",
+            f"Одежда: {clean(character.get('wardrobe'))}",
+        ])
+    story_lines.extend(["", "СЦЕНЫ", "-----"])
+    for scene in scenes:
+        story_lines.extend([
+            f"\n{int(scene.get('number', 0)):02d}. {clean(scene.get('title'))}",
+            clean(scene.get("story")),
+            f"Длительность: {clean(scene.get('duration_seconds'))} сек.",
+        ])
+
+    image_lines = [f"# IMAGE PROMPTS — {clean(package.get('title'))}", ""]
+    animation_lines = [f"# ANIMATION PROMPTS — {clean(package.get('title'))}", ""]
+    production_lines = [
+        f"# PRODUCTION PLAN — {clean(package.get('title'))}",
+        "",
+        f"Aspect ratio: {clean(package.get('aspect_ratio'))}",
+        f"Visual style: {clean(package.get('style_guide'))}",
+        "",
+        "CHARACTER CONTINUITY",
+    ]
+    for character in characters:
+        production_lines.extend([
+            f"\n{clean(character.get('name'))}",
+            f"Fixed appearance: {clean(character.get('fixed_appearance'))}",
+            f"Wardrobe: {clean(character.get('wardrobe'))}",
+        ])
+    production_lines.extend(["", "SCENE ORDER"])
+    for scene in scenes:
+        number = int(scene.get("number", 0))
+        title = clean(scene.get("title"))
+        image_lines.extend([f"## {number:02d}. {title}", clean(scene.get("visual_prompt")), ""])
+        animation_lines.extend([f"## {number:02d}. {title}", clean(scene.get("animation_prompt")), ""])
+        production_lines.extend([
+            f"\n{number:02d}. {title}",
+            f"Duration: {clean(scene.get('duration_seconds'))} sec",
+            f"Camera: {clean(scene.get('camera'))}",
+            f"Sound: {clean(scene.get('sound'))}",
+        ])
+
+    safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "-", clean(package.get("title")).lower()).strip("-") or f"project-{project_id}"
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("story.txt", "\\n".join(story_lines))
+        zf.writestr("scenes.json", json.dumps(package, ensure_ascii=False, indent=2))
+        zf.writestr("image-prompts.txt", "\\n".join(image_lines))
+        zf.writestr("animation-prompts.txt", "\\n".join(animation_lines))
+        zf.writestr("production-plan.txt", "\\n".join(production_lines))
+        zf.writestr("README.txt", "FRAMEFLOW production package\\n\\nContains story, scene data, image prompts, animation prompts and production plan.\\n")
+    archive.seek(0)
+    return Response(
+        content=archive.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="frameflow-{safe_title}.zip"'}
+    )
