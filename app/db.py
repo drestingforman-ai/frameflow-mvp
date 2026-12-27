@@ -1,0 +1,33 @@
+import os
+from pathlib import Path
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy import String, Text, Integer, DateTime, func, select
+
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./data/frameflow.db")
+if DATABASE_URL.startswith("sqlite"):
+    Path("./data").mkdir(exist_ok=True)
+engine = create_async_engine(DATABASE_URL, echo=False)
+SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+class Base(DeclarativeBase):
+    pass
+
+class Project(Base):
+    __tablename__ = "projects"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(100), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    idea: Mapped[str] = mapped_column(Text)
+    style: Mapped[str] = mapped_column(String(100), default="cinematic 3D animation")
+    aspect_ratio: Mapped[str] = mapped_column(String(10), default="9:16")
+    payload: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+async def init_db():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+async def get_owned_project(db, project_id: int, owner_id: str):
+    result = await db.execute(select(Project).where(Project.id == project_id, Project.owner_id == owner_id))
+    return result.scalar_one_or_none()
