@@ -6,6 +6,8 @@ import logging
 import io
 import re
 import zipfile
+import base64
+import time
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -107,30 +109,20 @@ async def export_project(project_id: int, user: dict = Depends(current_user), db
     return Response(content=content, media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="frameflow-{project_id}.json"'})
 
-@app.get("/api/projects/{project_id}/export.zip")
-async def export_project_zip(project_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
-    project = await get_owned_project(db, project_id, str(user["id"]))
-    if not project:
-        raise HTTPException(404, "Project not found")
 
-    package = json.loads(project.payload)
+def _build_project_zip(package: dict, project_id: int) -> tuple[bytes, str]:
     scenes = sorted(package.get("scenes", []), key=lambda scene: scene.get("number", 0))
     characters = package.get("characters", [])
 
     def clean(value):
         return str(value or "").strip()
 
+    title = clean(package.get("title"))
     story_lines = [
-        clean(package.get("title")),
-        "=" * max(8, len(clean(package.get("title")))),
-        "",
-        clean(package.get("logline")),
-        "",
+        title, "=" * max(8, len(title)), "", clean(package.get("logline")), "",
         f"Формат: {clean(package.get('aspect_ratio'))}",
-        f"Стиль: {clean(package.get('style_guide'))}",
-        "",
-        "ПЕРСОНАЖИ",
-        "----------",
+        f"Стиль: {clean(package.get('style_guide'))}", "",
+        "ПЕРСОНАЖИ", "----------",
     ]
     for character in characters:
         story_lines.extend([
@@ -139,21 +131,12 @@ async def export_project_zip(project_id: int, user: dict = Depends(current_user)
             f"Одежда: {clean(character.get('wardrobe'))}",
         ])
     story_lines.extend(["", "СЦЕНЫ", "-----"])
-    for scene in scenes:
-        story_lines.extend([
-            f"\n{int(scene.get('number', 0)):02d}. {clean(scene.get('title'))}",
-            clean(scene.get("story")),
-            f"Длительность: {clean(scene.get('duration_seconds'))} сек.",
-        ])
-
-    image_lines = [f"# IMAGE PROMPTS — {clean(package.get('title'))}", ""]
-    animation_lines = [f"# ANIMATION PROMPTS — {clean(package.get('title'))}", ""]
+    image_lines = [f"# IMAGE PROMPTS — {title}", ""]
+    animation_lines = [f"# ANIMATION PROMPTS — {title}", ""]
     production_lines = [
-        f"# PRODUCTION PLAN — {clean(package.get('title'))}",
-        "",
+        f"# PRODUCTION PLAN — {title}", "",
         f"Aspect ratio: {clean(package.get('aspect_ratio'))}",
-        f"Visual style: {clean(package.get('style_guide'))}",
-        "",
+        f"Visual style: {clean(package.get('style_guide'))}", "",
         "CHARACTER CONTINUITY",
     ]
     for character in characters:
@@ -165,17 +148,21 @@ async def export_project_zip(project_id: int, user: dict = Depends(current_user)
     production_lines.extend(["", "SCENE ORDER"])
     for scene in scenes:
         number = int(scene.get("number", 0))
-        title = clean(scene.get("title"))
-        image_lines.extend([f"## {number:02d}. {title}", clean(scene.get("visual_prompt")), ""])
-        animation_lines.extend([f"## {number:02d}. {title}", clean(scene.get("animation_prompt")), ""])
+        scene_title = clean(scene.get("title"))
+        story_lines.extend([
+            f"\n{number:02d}. {scene_title}", clean(scene.get("story")),
+            f"Длительность: {clean(scene.get('duration_seconds'))} сек.",
+        ])
+        image_lines.extend([f"## {number:02d}. {scene_title}", clean(scene.get("visual_prompt")), ""])
+        animation_lines.extend([f"## {number:02d}. {scene_title}", clean(scene.get("animation_prompt")), ""])
         production_lines.extend([
-            f"\n{number:02d}. {title}",
+            f"\n{number:02d}. {scene_title}",
             f"Duration: {clean(scene.get('duration_seconds'))} sec",
             f"Camera: {clean(scene.get('camera'))}",
             f"Sound: {clean(scene.get('sound'))}",
         ])
 
-    safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "-", clean(package.get("title")).lower()).strip("-") or f"project-{project_id}"
+    safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "-", title.lower()).strip("-") or f"project-{project_id}"
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("story.txt", "\n".join(story_lines))
@@ -184,9 +171,63 @@ async def export_project_zip(project_id: int, user: dict = Depends(current_user)
         zf.writestr("animation-prompts.txt", "\n".join(animation_lines))
         zf.writestr("production-plan.txt", "\n".join(production_lines))
         zf.writestr("README.txt", "FRAMEFLOW production package\n\nContains story, scene data, image prompts, animation prompts and production plan.\n")
-    archive.seek(0)
+    return archive.getvalue(), f"frameflow-{safe_title}.zip"
+
+
+def _download_secret() -> bytes:
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if not secret:
+        raise HTTPException(503, "Download signing is not configured")
+    return secret.encode("utf-8")
+
+
+def _make_download_token(project_id: int, owner_id: str) -> str:
+    payload = json.dumps({
+        "project_id": project_id,
+        "owner_id": owner_id,
+        "expires": int(time.time()) + 300,
+    }, separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    signature = hmac.new(_download_secret(), encoded.encode("ascii"), "sha256").hexdigest()
+    return f"{encoded}.{signature}"
+
+
+def _read_download_token(token: str) -> dict:
+    try:
+        encoded, signature = token.split(".", 1)
+        expected = hmac.new(_download_secret(), encoded.encode("ascii"), "sha256").hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("signature")
+        padded = encoded + "=" * (-len(encoded) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        if int(payload["expires"]) < int(time.time()):
+            raise ValueError("expired")
+        return payload
+    except Exception:
+        raise HTTPException(403, "Download link is invalid or expired")
+
+
+@app.post("/api/projects/{project_id}/export-ticket")
+async def create_export_ticket(project_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    project = await get_owned_project(db, project_id, str(user["id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    token = _make_download_token(project_id, str(user["id"]))
+    return {"url": f"/download/{token}", "filename": f"frameflow-{project_id}.zip", "expires_in": 300}
+
+
+@app.get("/download/{token}")
+async def download_project_zip(token: str, db: AsyncSession = Depends(db_session)):
+    payload = _read_download_token(token)
+    project = await get_owned_project(db, int(payload["project_id"]), str(payload["owner_id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    archive, filename = _build_project_zip(json.loads(project.payload), project.id)
     return Response(
-        content=archive.getvalue(),
+        content=archive,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="frameflow-{safe_title}.zip"'}
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )
