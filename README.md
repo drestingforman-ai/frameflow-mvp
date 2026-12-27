@@ -19,7 +19,7 @@ Telegram-first AI story production pipeline: idea → exactly 10 scenes → prom
 3. Activate the environment.
 4. `pip install -r requirements.txt`
 5. `cp .env.example .env`
-6. Set `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `APP_BASE_URL` and `TELEGRAM_WEBHOOK_SECRET`.
+6. Set `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `TELEGRAM_BOT_TOKEN`, `APP_BASE_URL` and `TELEGRAM_WEBHOOK_SECRET`. Groq is the suggested low-cost provider; see the Groq setup below.
 7. Set `DATABASE_URL=sqlite+aiosqlite:///./data/frameflow.db` for local tests, or use a PostgreSQL connection URI.
 8. For browser-only local tests, set `ALLOW_DEV_AUTH=true`. Never enable it publicly.
 9. Run `uvicorn app.main:app --reload`.
@@ -59,3 +59,19 @@ Authenticated Mini App endpoints require the `X-Telegram-Init-Data` header. The 
 - Add billing and verified payment webhooks.
 - Add error monitoring and operational alerts.
 - Review provider API costs and set usage limits.
+
+
+## AI provider setup (Groq suggested for MVP)
+The generator uses the OpenAI-compatible Chat Completions interface, so you can switch providers without changing application code.
+
+For Groq:
+- Create an API key at https://console.groq.com/keys.
+- Set `AI_API_KEY` to that Groq key.
+- Set `AI_BASE_URL=https://api.groq.com/openai/v1`.
+- Set `AI_MODEL=openai/gpt-oss-120b`.
+- The current Groq Free plan has model-specific request/token limits. Check the Limits page in your Groq console before relying on it for customers.
+- Keep `OPENAI_API_KEY` unset if you do not want to use OpenAI. The legacy variable remains supported as a fallback.
+
+Groq's OpenAI compatibility and JSON mode are documented at:
+- https://console.groq.com/docs/openai
+- https://console.groq.com/docs/structured-outputs
