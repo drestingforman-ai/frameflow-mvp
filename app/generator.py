@@ -55,8 +55,9 @@ Ensure each scene advances the plot and style/character continuity is explicit.
     response = await client.chat.completions.create(
         model=model,
         temperature=0.8,
-        max_completion_tokens=12000,
+        max_completion_tokens=6500,
         response_format={"type": "json_object"},
+        extra_body={"reasoning_format": "hidden"},
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
