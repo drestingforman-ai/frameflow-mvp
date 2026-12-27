@@ -1,26 +1,17 @@
-# FRAMEFLOW MVP 1.2
+# FRAMEFLOW MVP 1.3 — Cloud Edition
 
 Telegram-first AI story production pipeline: idea → exactly 10 scenes → prompts → saved production package.
 
 ## Features
-- Minimal responsive Mini App UI with Telegram WebApp SDK.
-- Telegram `initData` HMAC validation on backend.
-- User-scoped project storage and authorization.
-- Project list and reopening saved projects.
-- AI generation through OpenAI API.
-- Character consistency guide and image/animation prompts.
-- JSON export.
-- FastAPI + SQLAlchemy async + SQLite.
-- Aiogram 3 bot with /start, /help, inline Mini App launch button and persistent menu button.
-- Docker Compose services for web and bot.
-
-## Configure
-Copy `.env.example` to `.env` and set:
-- `TELEGRAM_BOT_TOKEN` — token from BotFather (keep private).
-- `APP_BASE_URL` — public HTTPS URL where the Mini App is deployed.
-- `OPENAI_API_KEY` — AI provider key.
-
-Never paste secrets into chat or commit `.env`.
+- Minimal responsive Telegram Mini App.
+- Telegram `initData` HMAC validation for Mini App API requests.
+- User-scoped project storage and project ownership checks.
+- AI generation: story, exactly 10 scenes, character continuity, image prompts and animation prompts.
+- Project list, reopening saved stories and authenticated JSON export.
+- SQLAlchemy async with SQLite for local development and PostgreSQL for hosted deployment.
+- aiogram 3 bot integrated into FastAPI through a Telegram webhook.
+- Webhook secret verification via Telegram's `X-Telegram-Bot-Api-Secret-Token`.
+- Render Blueprint configuration in `render.yaml`.
 
 ## Local setup
 1. Python 3.12+
@@ -28,18 +19,43 @@ Never paste secrets into chat or commit `.env`.
 3. Activate the environment.
 4. `pip install -r requirements.txt`
 5. `cp .env.example .env`
-6. Set `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN` and `APP_BASE_URL`.
-7. For browser-only local tests, set `ALLOW_DEV_AUTH=true`. Never enable it publicly.
-8. Run web: `uvicorn app.main:app --reload`
-9. Run bot separately: `python -m app.bot`
+6. Set `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `APP_BASE_URL` and `TELEGRAM_WEBHOOK_SECRET`.
+7. Set `DATABASE_URL=sqlite+aiosqlite:///./data/frameflow.db` for local tests, or use a PostgreSQL connection URI.
+8. For browser-only local tests, set `ALLOW_DEV_AUTH=true`. Never enable it publicly.
+9. Run `uvicorn app.main:app --reload`.
 
-## Docker
-`docker compose up --build -d`
+For local Telegram webhook testing, a public HTTPS tunnel is needed. Alternatively, run `python -m app.bot` for polling, but do not run polling and webhook at the same time for one bot.
 
-## Deployment notes
-- Mini App requires a public HTTPS URL.
-- Backend validates Telegram `initData` using the bot token.
-- Set `ALLOW_DEV_AUTH=false` on public deployments.
-- SQLite is suitable only for a simple single-instance prototype. Move to managed PostgreSQL before a durable public launch.
-- Bot currently uses long polling. For a single free web service with sleeping limitations, webhook integration is a separate deployment task.
-- Add rate limiting, quotas, privacy controls, billing, backups and monitoring before public launch.
+## Deploy on Render
+1. Import this private GitHub repository into Render.
+2. Select the Blueprint from `render.yaml`, or create a Python Web Service with:
+   - Build: `pip install -r requirements.txt`
+   - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+3. Add environment variables listed in `render.yaml`.
+4. Create a Supabase project and put its PostgreSQL connection string into `DATABASE_URL`.
+5. Set `APP_BASE_URL` to the Render HTTPS URL assigned to the service.
+6. Set a random `TELEGRAM_WEBHOOK_SECRET` (1-256 chars; letters, numbers, underscores or hyphens).
+7. Keep `ALLOW_DEV_AUTH=false`.
+8. Deploy. The app startup configures the webhook and the bot's menu button.
+
+## Free-tier caveats
+Render Free web services sleep after 15 minutes without inbound traffic and can take about a minute to wake. Their local filesystem is ephemeral; use PostgreSQL, not SQLite, for hosted data. Supabase Free has database storage and inactivity-pausing limits. These free tiers are suitable for an MVP test, not a reliability guarantee for paying users.
+
+## API
+- `GET /health`
+- `GET /api/me`
+- `POST /api/projects/generate`
+- `GET /api/projects`
+- `GET /api/projects/{id}`
+- `GET /api/projects/{id}/export.json`
+- `POST /telegram/webhook`
+
+Authenticated Mini App endpoints require the `X-Telegram-Init-Data` header. The Telegram webhook endpoint requires the configured webhook secret header.
+
+## Production checklist
+- Add rate limiting, per-user generation quotas and abuse prevention.
+- Add database migrations and backups.
+- Add account/project deletion and privacy policy.
+- Add billing and verified payment webhooks.
+- Add error monitoring and operational alerts.
+- Review provider API costs and set usage limits.
