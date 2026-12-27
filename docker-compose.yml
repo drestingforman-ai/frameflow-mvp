@@ -1,5 +1,5 @@
 services:
-  web:
+  frameflow:
     build: .
     restart: unless-stopped
     env_file: .env
@@ -7,10 +7,3 @@ services:
       - "8000:8000"
     volumes:
       - ./data:/app/data
-  telegram-bot:
-    build: .
-    restart: unless-stopped
-    env_file: .env
-    command: ["python", "-m", "app.bot"]
-    depends_on:
-      - web
