@@ -41,7 +41,7 @@ async def lifespan(app: FastAPI):
 FREE_MONTHLY_LIMIT = int(os.getenv("FREE_MONTHLY_LIMIT", "2"))
 PRO_MONTHLY_LIMIT = int(os.getenv("PRO_MONTHLY_LIMIT", "50"))
 PRO_PRICE_STARS = int(os.getenv("PRO_PRICE_STARS", "250"))
-PRO_DURATION_DAYS = int(os.getenv("PRO_DURATION_DAYS", "30"))
+PRO_DURATION_DAYS = int(os.getenv("PRO_DURATION_DAYS", "7"))
 
 def current_usage_period():
     return datetime.now(timezone.utc).strftime("%Y-%m")
