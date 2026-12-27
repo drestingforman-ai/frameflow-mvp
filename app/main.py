@@ -8,6 +8,8 @@ import re
 import zipfile
 import base64
 import time
+import secrets
+from datetime import timedelta
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -15,12 +17,12 @@ load_dotenv()
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
-from aiogram.types import Update
+from aiogram.types import Update, LabeledPrice
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime, timezone
 
-from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, get_owned_project
+from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, Payment, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
 from app.generator import generate_package
@@ -40,7 +42,7 @@ async def lifespan(app: FastAPI):
 
 FREE_MONTHLY_LIMIT = int(os.getenv("FREE_MONTHLY_LIMIT", "2"))
 PRO_MONTHLY_LIMIT = int(os.getenv("PRO_MONTHLY_LIMIT", "50"))
-PRO_PRICE_STARS = int(os.getenv("PRO_PRICE_STARS", "250"))
+PRO_PRICE_STARS = int(os.getenv("PRO_PRICE_STARS", "200"))
 PRO_DURATION_DAYS = int(os.getenv("PRO_DURATION_DAYS", "7"))
 
 def current_usage_period():
@@ -97,6 +99,32 @@ async def telegram_webhook(request: Request):
         raise HTTPException(400, "Invalid Telegram update payload")
     await dp.feed_update(bot, update)
     return {"ok": True}
+
+@app.post("/api/billing/create-pro-invoice")
+async def create_pro_invoice(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    if bot is None:
+        raise HTTPException(503, "Telegram bot is not configured")
+    owner_id = str(user["id"])
+    payload = "ffpro_" + secrets.token_urlsafe(24)
+    order = Payment(payload=payload, owner_id=owner_id, amount=PRO_PRICE_STARS, currency="XTR", status="pending")
+    db.add(order)
+    await db.commit()
+    try:
+        invoice_link = await bot.create_invoice_link(
+            title="FRAMEFLOW PRO · 7 дней",
+            description="50 генераций в месяц и доступ к тарифу PRO на 7 дней.",
+            payload=payload,
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label="FRAMEFLOW PRO · 7 дней", amount=PRO_PRICE_STARS)],
+        )
+    except Exception as e:
+        await db.delete(order)
+        await db.commit()
+        logging.exception("Could not create Telegram Stars invoice")
+        raise HTTPException(502, "Не удалось создать счёт Telegram Stars. Попробуй ещё раз.")
+    return {"invoice_link": invoice_link, "amount": PRO_PRICE_STARS, "duration_days": PRO_DURATION_DAYS}
+
 
 @app.get("/api/me")
 async def me(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
