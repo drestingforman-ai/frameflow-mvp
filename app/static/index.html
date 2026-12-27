@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FRAMEFLOW</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#101114;--panel:#191b20;--muted:#9297a3;--line:#2a2d35;--accent:#a7f36b;--text:#f4f5f6}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px Inter,system-ui,sans-serif}
+main{max-width:820px;margin:auto;padding:22px 16px 60px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:32px}
+.logo{font-weight:850;letter-spacing:1.8px}.tag{color:var(--accent);font-size:11px;border:1px solid #45612f;padding:6px 9px;border-radius:20px}
+h1{font-size:clamp(34px,7vw,52px);line-height:1.03;letter-spacing:-2px;margin:0 0 12px}.sub{color:var(--muted);line-height:1.55}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:17px;margin:13px 0}
+label{display:block;color:#c5c8cf;font-size:13px;margin:14px 0 8px}
+textarea,select{width:100%;background:#111318;color:var(--text);border:1px solid var(--line);border-radius:11px;padding:13px;font:inherit}
+textarea{min-height:110px;resize:vertical}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{border:0;border-radius:11px;padding:13px 16px;font-weight:700;cursor:pointer}
+.primary{width:100%;background:var(--accent);color:#10150c;margin-top:17px}.secondary{background:#282c34;color:var(--text)}
+.muted{color:var(--muted);font-size:12px}.hidden{display:none!important}.actions{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}
+.project{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.project button{padding:9px 11px}.scene{border:1px solid var(--line);border-radius:13px;padding:14px;margin:11px 0;background:#15171c}
+.scene h3{margin:0 0 7px;font-size:15px}.scene p{color:#c3c6ce;line-height:1.5;font-size:13px;white-space:pre-wrap}
+details{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}summary{cursor:pointer;color:var(--accent);font-size:13px}
+.char{padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;color:#c3c6ce}
+@media(max-width:520px){.grid{grid-template-columns:1fr}}
+</style></head>
+<body><main>
+<div class="top"><div class="logo">FRAMEFLOW</div><div class="tag">AI STORY PIPELINE</div></div>
+<section id="home"><h1>От идеи<br>до 10 сцен.</h1><p class="sub">Твоя студия производства коротких AI-историй.</p>
+<div class="actions"><button class="primary" id="new">＋ Новый проект</button></div>
+<div class="card"><b>Мои проекты</b><div id="projectList" class="muted" style="margin-top:10px">Загружаем проекты…</div></div></section>
+<section id="form" class="hidden"><div class="actions"><button class="secondary" id="cancel">← Назад</button></div>
+<h1>Новая история</h1><p class="sub">Опиши идею — FRAMEFLOW подготовит производственный пакет.</p>
+<div class="card"><label for="idea">Твоя идея</label><textarea id="idea" placeholder="Маленький робот ищет потерянного котёнка в заброшенном городе…"></textarea>
+<div class="grid"><div><label>Визуальный стиль</label><select id="style"><option>cinematic 3D animation</option><option>stylized stop motion</option><option>photorealistic cinematic</option><option>original anime-inspired style</option><option>claymation</option></select></div>
+<div><label>Формат</label><select id="ratio"><option>9:16</option><option>16:9</option><option>1:1</option></select></div></div>
+<label>Язык сценария</label><select id="language"><option>Russian</option><option>English</option><option>German</option><option>Spanish</option></select>
+<button class="primary" id="generate">✦ Создать 10 сцен</button><div id="status" class="muted" style="margin-top:10px"></div></div></section>
+<section id="results" class="hidden"><div class="actions"><button class="secondary" id="backHome">← Проекты</button><button class="secondary" id="export">Скачать JSON ↓</button></div>
+<h1 id="projectTitle" style="font-size:34px"></h1><p id="logline" class="sub"></p>
+<div class="card"><b>Визуальная библия</b><p id="styleGuide" class="muted"></p><b>Персонажи</b><div id="characters"></div></div>
+<h2>Раскадровка · 10 сцен</h2><div id="scenes"></div></section><div id="globalStatus" class="muted"></div>
+</main>
+<script>
+const tg=window.Telegram?.WebApp;if(tg){tg.ready();tg.expand();}
+const $=id=>document.getElementById(id);let currentProject=null;
+function headers(){const h={"Content-Type":"application/json"};if(tg?.initData)h["X-Telegram-Init-Data"]=tg.initData;return h;}
+async function api(url,opts={}){const res=await fetch(url,{...opts,headers:{...headers(),...(opts.headers||{})}});const data=await res.json().catch(()=>({}));if(!res.ok)throw Error(data.detail||"Ошибка запроса");return data;}
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function show(section){["home","form","results"].forEach(x=>$(x).classList.toggle("hidden",x!==section));}
+async function loadProjects(){try{const items=await api("/api/projects");$("projectList").innerHTML=items.length?items.map(p=>`<div class="project"><div><b>${esc(p.title)}</b><div class="muted">${esc(p.idea.slice(0,75))}</div></div><button class="secondary" data-open="${p.id}">Открыть</button></div>`).join(""):"Пока нет проектов. Создай первую историю.";document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>openProject(b.dataset.open));}catch(e){$("projectList").textContent=e.message;}}
+function render(p,id){currentProject=id;$("projectTitle").textContent=p.title;$("logline").textContent=p.logline;$("styleGuide").textContent=p.style_guide;
+$("characters").innerHTML=p.characters.map(c=>`<div class="char"><b>${esc(c.name)}</b><br>${esc(c.fixed_appearance)}<br>${esc(c.wardrobe)}</div>`).join("");
+$("scenes").innerHTML=p.scenes.map(s=>`<article class="scene"><h3>${String(s.number).padStart(2,"0")} · ${esc(s.title)}</h3><p>${esc(s.story)}</p><details><summary>Image prompt</summary><p>${esc(s.visual_prompt)}</p></details><details><summary>Animation prompt</summary><p>${esc(s.animation_prompt)}</p></details><details><summary>Camera & sound</summary><p>${esc(s.camera)}\n${esc(s.sound)}</p></details><div class="muted">${s.duration_seconds}s</div></article>`).join("");show("results");}
+async function openProject(id){try{const d=await api(`/api/projects/${id}`);render(d.package,d.id);}catch(e){$("globalStatus").textContent=e.message;}}
+$("new").onclick=()=>show("form");$("cancel").onclick=()=>show("home");$("backHome").onclick=()=>{show("home");loadProjects();};
+$("generate").onclick=async()=>{const idea=$("idea").value.trim();if(idea.length<10){$("status").textContent="Опиши идею подробнее (минимум 10 символов).";return;}
+$("generate").disabled=true;$("status").textContent="Создаём сюжет, персонажей и промпты…";
+try{const d=await api("/api/projects/generate",{method:"POST",body:JSON.stringify({idea,style:$("style").value,aspect_ratio:$("ratio").value,scene_count:10,language:$("language").value})});render(d.package,d.id);}
+catch(e){$("status").textContent=e.message;}finally{$("generate").disabled=false;}};
+$("export").onclick=()=>{if(currentProject)location.href=`/api/projects/${currentProject}/export.json`;};loadProjects();
+</script></body></html>
