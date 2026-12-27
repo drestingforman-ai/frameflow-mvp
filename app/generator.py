@@ -30,10 +30,19 @@ Rules:
 """
 
 async def generate_package(req: GenerateRequest) -> ProductionPackage:
-    api_key = os.getenv("OPENAI_API_KEY")
+    # Provider-neutral settings: Groq, OpenAI, Gemini-compatible endpoints, etc.
+    api_key = os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
     if not api_key:
         raise RuntimeError("AI_NOT_CONFIGURED")
-    client = AsyncOpenAI(api_key=api_key)
+
+    base_url = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip()
+    model = (
+        os.getenv("AI_MODEL")
+        or os.getenv("OPENAI_MODEL")
+        or "gpt-4.1-mini"
+    ).strip()
+
+    client = AsyncOpenAI(api_key=api_key, base_url=base_url)
     user_prompt = f"""
 Create a production package from this idea:
 IDEA: {req.idea}
@@ -44,15 +53,17 @@ OUTPUT LANGUAGE: {req.language}
 Ensure each scene advances the plot and style/character continuity is explicit.
 """
     response = await client.chat.completions.create(
-        model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
+        model=model,
         temperature=0.8,
+        max_completion_tokens=12000,
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
     )
-    data = json.loads(response.choices[0].message.content or "{}")
+    content = response.choices[0].message.content or "{}"
+    data = json.loads(content)
     package = ProductionPackage.model_validate(data)
     if len(package.scenes) != 10:
         raise ValueError("Generator did not return exactly 10 scenes")
