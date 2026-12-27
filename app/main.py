@@ -14,7 +14,7 @@ from datetime import timedelta
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi import FastAPI, Depends, HTTPException, Request, Body
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from aiogram.types import Update, LabeledPrice
@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime, timezone
 
-from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, Payment, get_owned_project
+from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, Payment, Favorite, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
 from app.generator import generate_package
@@ -178,6 +178,61 @@ async def delete_project(project_id: int, user: dict = Depends(current_user), db
     await db.delete(project)
     await db.commit()
     return {"ok": True, "deleted_id": project_id}
+
+
+@app.get("/api/favorites")
+async def list_favorites(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    result = await db.execute(
+        select(Favorite).where(Favorite.owner_id == str(user["id"])).order_by(Favorite.id.desc()).limit(200)
+    )
+    return [{"id": f.id, "project_id": f.project_id, "scene_number": f.scene_number,
+             "kind": f.kind, "title": f.title, "content": f.content} for f in result.scalars().all()]
+
+
+@app.post("/api/favorites")
+async def add_favorite(data: dict = Body(...), user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    try:
+        project_id = int(data.get("project_id"))
+        scene_number = int(data.get("scene_number"))
+        kind = str(data.get("kind", ""))
+    except (TypeError, ValueError):
+        raise HTTPException(422, "Invalid favorite data")
+    if kind not in {"scene", "image_prompt", "animation_prompt"}:
+        raise HTTPException(422, "Invalid favorite type")
+    project = await get_owned_project(db, project_id, str(user["id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    package = json.loads(project.payload)
+    scene = next((s for s in package.get("scenes", []) if int(s.get("number", 0)) == scene_number), None)
+    if not scene:
+        raise HTTPException(404, "Scene not found")
+    field = {"scene": "story", "image_prompt": "visual_prompt", "animation_prompt": "animation_prompt"}[kind]
+    content = str(scene.get(field, ""))
+    title = str(scene.get("title", f"Scene {scene_number}"))
+    existing = await db.scalar(select(Favorite).where(
+        Favorite.owner_id == str(user["id"]), Favorite.project_id == project_id,
+        Favorite.scene_number == scene_number, Favorite.kind == kind
+    ))
+    if existing:
+        await db.delete(existing)
+        await db.commit()
+        return {"saved": False}
+    db.add(Favorite(owner_id=str(user["id"]), project_id=project_id, scene_number=scene_number,
+                    kind=kind, title=title, content=content))
+    await db.commit()
+    return {"saved": True}
+
+
+@app.delete("/api/favorites/{favorite_id}")
+async def remove_favorite(favorite_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    favorite = await db.scalar(select(Favorite).where(
+        Favorite.id == favorite_id, Favorite.owner_id == str(user["id"])
+    ))
+    if not favorite:
+        raise HTTPException(404, "Favorite not found")
+    await db.delete(favorite)
+    await db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/projects/{project_id}/export.json")
