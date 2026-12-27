@@ -4,7 +4,7 @@ class GenerateRequest(BaseModel):
     idea: str = Field(min_length=10, max_length=2000)
     style: str = Field(default="cinematic 3D animation", max_length=100)
     aspect_ratio: str = Field(default="9:16", pattern=r"^(9:16|16:9|1:1)$")
-    scene_count: int = Field(default=10, ge=10, le=10)
+    scene_count: int = Field(default=10, ge=5, le=15, multiple_of=5)
     language: str = Field(default="Russian", max_length=30)
 
 class Scene(BaseModel):
