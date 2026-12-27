@@ -170,6 +170,16 @@ async def get_project(project_id: int, user: dict = Depends(current_user), db: A
         raise HTTPException(404, "Project not found")
     return {"id": project.id, "package": json.loads(project.payload)}
 
+@app.delete("/api/projects/{project_id}")
+async def delete_project(project_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    project = await get_owned_project(db, project_id, str(user["id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    await db.delete(project)
+    await db.commit()
+    return {"ok": True, "deleted_id": project_id}
+
+
 @app.get("/api/projects/{project_id}/export.json")
 async def export_project(project_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
     project = await get_owned_project(db, project_id, str(user["id"]))
