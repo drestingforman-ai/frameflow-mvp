@@ -50,7 +50,6 @@ def current_usage_period():
 
 async def usage_snapshot(db, owner_id: str):
     period = current_usage_period()
-    count = await db.scalar(select(func.count(UsageEvent.id)).where(UsageEvent.owner_id == owner_id, UsageEvent.period == period)) or 0
     subscription = await db.get(Subscription, owner_id)
     now = datetime.now(timezone.utc)
     expires_at = subscription.expires_at if subscription else None
@@ -59,6 +58,11 @@ async def usage_snapshot(db, owner_id: str):
     is_pro = bool(subscription and subscription.plan == "pro" and expires_at and expires_at > now)
     plan = "pro" if is_pro else "free"
     limit = PRO_MONTHLY_LIMIT if is_pro else FREE_MONTHLY_LIMIT
+    count = await db.scalar(select(func.count(UsageEvent.id)).where(
+        UsageEvent.owner_id == owner_id,
+        UsageEvent.period == period,
+        UsageEvent.tier == plan,
+    )) or 0
     return {
         "plan": plan,
         "used": int(count),
@@ -149,7 +153,7 @@ async def create_project(req: GenerateRequest, user: dict = Depends(current_user
     project = Project(owner_id=str(user["id"]), title=package.title, idea=req.idea, style=req.style,
                       aspect_ratio=req.aspect_ratio, payload=package.model_dump_json())
     db.add(project)
-    db.add(UsageEvent(owner_id=owner_id, period=current_usage_period()))
+    db.add(UsageEvent(owner_id=owner_id, period=current_usage_period(), tier=usage["plan"]))
     await db.commit()
     await db.refresh(project)
     return {"id": project.id, "package": package.model_dump(), "usage": await usage_snapshot(db, owner_id)}
