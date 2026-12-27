@@ -2,6 +2,7 @@ import hmac
 import json
 import os
 from contextlib import asynccontextmanager
+import logging
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -17,13 +18,16 @@ from app.db import init_db, SessionLocal, Project, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
 from app.generator import generate_package
-from app.bot import bot, dp, configure_webhook, WEBHOOK_SECRET
+from app.bot import bot, dp, configure_webhook, WEBHOOK_SECRET, APP_BASE_URL
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
     if bot is not None:
-        await configure_webhook()
+        if APP_BASE_URL.startswith("https://") and WEBHOOK_SECRET:
+            await configure_webhook()
+        else:
+            logging.warning("Telegram webhook not configured yet; set APP_BASE_URL and TELEGRAM_WEBHOOK_SECRET after first Render deploy.")
     yield
     if bot is not None:
         await bot.session.close()
