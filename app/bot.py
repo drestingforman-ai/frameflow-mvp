@@ -2,12 +2,15 @@ import asyncio
 import logging
 import os
 
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
-    MenuButtonWebApp, WebAppInfo
+    MenuButtonWebApp, WebAppInfo, PreCheckoutQuery
 )
+from sqlalchemy import select
+from datetime import datetime, timedelta, timezone
+from app.db import SessionLocal, Payment, Subscription
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -28,6 +31,75 @@ def app_keyboard():
             web_app=WebAppInfo(url=APP_BASE_URL)
         )
     ]])
+
+
+@dp.pre_checkout_query()
+async def process_pre_checkout(query: PreCheckoutQuery):
+    try:
+        async with SessionLocal() as db:
+            result = await db.execute(select(Payment).where(Payment.payload == query.invoice_payload))
+            order = result.scalar_one_or_none()
+            valid = bool(
+                order
+                and order.status == "pending"
+                and order.owner_id == str(query.from_user.id)
+                and order.amount == query.total_amount
+                and order.currency == query.currency == "XTR"
+            )
+            if valid:
+                created = order.created_at
+                if created and created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                valid = bool(created and created > datetime.now(timezone.utc) - timedelta(minutes=30))
+        await query.answer(ok=valid, error_message=None if valid else "Счёт устарел или не найден. Создай новый.")
+    except Exception:
+        logging.exception("Pre-checkout validation failed")
+        await query.answer(ok=False, error_message="Не удалось проверить оплату. Попробуй ещё раз.")
+
+
+@dp.message(F.successful_payment)
+async def process_successful_payment(message: Message):
+    payment_data = message.successful_payment
+    try:
+        async with SessionLocal() as db:
+            result = await db.execute(select(Payment).where(Payment.payload == payment_data.invoice_payload))
+            order = result.scalar_one_or_none()
+            if not order:
+                logging.error("Paid invoice has unknown payload: %s", payment_data.invoice_payload)
+                await message.answer("Оплата получена, но заказ не найден. Напиши в поддержку FRAMEFLOW.")
+                return
+            if order.owner_id != str(message.from_user.id) or order.amount != payment_data.total_amount or order.currency != payment_data.currency or payment_data.currency != "XTR":
+                logging.error("Successful payment validation mismatch for order %s", order.id)
+                await message.answer("Не удалось автоматически подтвердить подписку. Напиши в поддержку FRAMEFLOW.")
+                return
+            if order.status == "paid" or order.telegram_payment_charge_id == payment_data.telegram_payment_charge_id:
+                return
+            duplicate = await db.execute(select(Payment).where(Payment.telegram_payment_charge_id == payment_data.telegram_payment_charge_id))
+            if duplicate.scalar_one_or_none():
+                return
+
+            now = datetime.now(timezone.utc)
+            subscription = await db.get(Subscription, order.owner_id)
+            expires_at = subscription.expires_at if subscription else None
+            if expires_at and expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            start_at = expires_at if expires_at and expires_at > now else now
+            duration_days = int(os.getenv("PRO_DURATION_DAYS", "7"))
+            if subscription is None:
+                subscription = Subscription(owner_id=order.owner_id, plan="pro", expires_at=start_at + timedelta(days=duration_days))
+                db.add(subscription)
+            else:
+                subscription.plan = "pro"
+                subscription.expires_at = start_at + timedelta(days=duration_days)
+            order.status = "paid"
+            order.telegram_payment_charge_id = payment_data.telegram_payment_charge_id
+            order.paid_at = now
+            await db.commit()
+        await message.answer("🎉 FRAMEFLOW PRO активирован на 7 дней! Лимит PRO обновлён до 50 генераций в месяц.")
+    except Exception:
+        logging.exception("Could not activate Pro subscription after successful payment")
+        await message.answer("Оплата прошла, но активация задерживается. Напиши в поддержку FRAMEFLOW.")
+
 
 @dp.message(CommandStart())
 async def start(message: Message):
