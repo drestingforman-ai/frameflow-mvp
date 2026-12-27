@@ -178,12 +178,12 @@ async def export_project_zip(project_id: int, user: dict = Depends(current_user)
     safe_title = re.sub(r"[^a-zA-Z0-9_-]+", "-", clean(package.get("title")).lower()).strip("-") or f"project-{project_id}"
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("story.txt", "\\n".join(story_lines))
+        zf.writestr("story.txt", "\n".join(story_lines))
         zf.writestr("scenes.json", json.dumps(package, ensure_ascii=False, indent=2))
-        zf.writestr("image-prompts.txt", "\\n".join(image_lines))
-        zf.writestr("animation-prompts.txt", "\\n".join(animation_lines))
-        zf.writestr("production-plan.txt", "\\n".join(production_lines))
-        zf.writestr("README.txt", "FRAMEFLOW production package\\n\\nContains story, scene data, image prompts, animation prompts and production plan.\\n")
+        zf.writestr("image-prompts.txt", "\n".join(image_lines))
+        zf.writestr("animation-prompts.txt", "\n".join(animation_lines))
+        zf.writestr("production-plan.txt", "\n".join(production_lines))
+        zf.writestr("README.txt", "FRAMEFLOW production package\n\nContains story, scene data, image prompts, animation prompts and production plan.\n")
     archive.seek(0)
     return Response(
         content=archive.getvalue(),
