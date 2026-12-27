@@ -13,7 +13,12 @@ elif DATABASE_URL.startswith("postgresql://"):
 if DATABASE_URL.startswith("sqlite"):
     Path("./data").mkdir(exist_ok=True)
 
-engine = create_async_engine(\n    DATABASE_URL, echo=False, pool_pre_ping=True,\n    connect_args={"ssl": "require"} if DATABASE_URL.startswith("postgresql+asyncpg://") else {}\n)
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=False,
+    pool_pre_ping=True,
+    connect_args={"ssl": "require"} if DATABASE_URL.startswith("postgresql+asyncpg://") else {},
+)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 class Base(DeclarativeBase):
