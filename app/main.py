@@ -109,6 +109,7 @@ async def create_pro_invoice(user: dict = Depends(current_user), db: AsyncSessio
     order = Payment(payload=payload, owner_id=owner_id, amount=PRO_PRICE_STARS, currency="XTR", status="pending")
     db.add(order)
     await db.commit()
+    await db.refresh(order)
     try:
         invoice_link = await bot.create_invoice_link(
             title="FRAMEFLOW PRO · 7 дней",
