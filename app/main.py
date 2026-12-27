@@ -158,6 +158,33 @@ async def create_project(req: GenerateRequest, user: dict = Depends(current_user
     await db.refresh(project)
     return {"id": project.id, "package": package.model_dump(), "usage": await usage_snapshot(db, owner_id)}
 
+@app.put("/api/projects/{project_id}/regenerate")
+async def regenerate_project(project_id: int, req: GenerateRequest, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    owner_id = str(user["id"])
+    project = await get_owned_project(db, project_id, owner_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    usage = await usage_snapshot(db, owner_id)
+    if usage["used"] >= usage["limit"]:
+        raise HTTPException(429, f"Лимит тарифа {usage['plan'].upper()} исчерпан: {usage['limit']} генераций в месяц.")
+    try:
+        package = await generate_package(req)
+    except RuntimeError as e:
+        if str(e) == "AI_NOT_CONFIGURED":
+            raise HTTPException(503, "AI is not configured")
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"Generation failed: {str(e)[:250]}")
+    project.title = package.title
+    project.idea = req.idea
+    project.style = req.style
+    project.aspect_ratio = req.aspect_ratio
+    project.payload = package.model_dump_json()
+    db.add(UsageEvent(owner_id=owner_id, period=current_usage_period(), tier=usage["plan"]))
+    await db.commit()
+    return {"id": project.id, "package": package.model_dump(), "usage": await usage_snapshot(db, owner_id)}
+
+
 @app.get("/api/projects")
 async def list_projects(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
     result = await db.execute(select(Project).where(Project.owner_id == str(user["id"])).order_by(Project.id.desc()).limit(100))
