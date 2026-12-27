@@ -42,3 +42,11 @@ async def init_db():
 async def get_owned_project(db, project_id: int, owner_id: str):
     result = await db.execute(select(Project).where(Project.id == project_id, Project.owner_id == owner_id))
     return result.scalar_one_or_none()
+
+
+class UsageEvent(Base):
+    __tablename__ = "usage_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(100), index=True)
+    period: Mapped[str] = mapped_column(String(7), index=True)
+    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
