@@ -17,7 +17,7 @@ Return ONLY valid JSON matching this schema:
  }]
 }
 Rules:
-- Exactly 10 scenes, with a clear beginning, escalation, climax and satisfying ending.
+- Return exactly the scene count requested by the user, with a clear beginning, escalation, climax and satisfying ending.
 - Keep character identity visually consistent in every scene.
 - Repeat each relevant character's fixed appearance verbatim inside visual_prompt.
 - Prompts must be detailed and usable in image/video generation tools.
@@ -48,14 +48,14 @@ Create a production package from this idea:
 IDEA: {req.idea}
 VISUAL STYLE: {req.style}
 ASPECT RATIO: {req.aspect_ratio}
-SCENE COUNT: exactly 10
+SCENE COUNT: exactly {req.scene_count}
 OUTPUT LANGUAGE: {req.language}
 Ensure each scene advances the plot and style/character continuity is explicit.
 """
     response = await client.chat.completions.create(
         model=model,
         temperature=0.8,
-        max_completion_tokens=6500,
+        max_completion_tokens={5: 4000, 10: 6500, 15: 9500}[req.scene_count],
         response_format={"type": "json_object"},
         extra_body={"reasoning_format": "hidden"},
         messages=[
@@ -66,8 +66,8 @@ Ensure each scene advances the plot and style/character continuity is explicit.
     content = response.choices[0].message.content or "{}"
     data = json.loads(content)
     package = ProductionPackage.model_validate(data)
-    if len(package.scenes) != 10:
-        raise ValueError("Generator did not return exactly 10 scenes")
+    if len(package.scenes) != req.scene_count:
+        raise ValueError(f"Generator returned {len(package.scenes)} scenes; expected {req.scene_count}")
     package.scenes.sort(key=lambda s: s.number)
     for i, scene in enumerate(package.scenes, 1):
         scene.number = i
