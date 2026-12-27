@@ -195,7 +195,7 @@ async def get_project(project_id: int, user: dict = Depends(current_user), db: A
     project = await get_owned_project(db, project_id, str(user["id"]))
     if not project:
         raise HTTPException(404, "Project not found")
-    return {"id": project.id, "package": json.loads(project.payload)}
+    return {"id": project.id, "package": json.loads(project.payload), "idea": project.idea, "style": project.style, "aspect_ratio": project.aspect_ratio}
 
 @app.delete("/api/projects/{project_id}")
 async def delete_project(project_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
