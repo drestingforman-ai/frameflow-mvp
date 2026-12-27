@@ -32,7 +32,7 @@ For local Telegram webhook testing, a public HTTPS tunnel is needed. Alternative
    - Build: `pip install -r requirements.txt`
    - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 3. Add environment variables listed in `render.yaml`.
-4. Create a Supabase project and put its PostgreSQL connection string into `DATABASE_URL`.
+4. Create a Supabase project. In Connect, copy the **Session pooler** connection URI (port 5432) and put it into `DATABASE_URL`. Render Free may use IPv4-only egress, so prefer the shared session pooler over a direct IPv6 database endpoint.
 5. Set `APP_BASE_URL` to the Render HTTPS URL assigned to the service.
 6. Set a random `TELEGRAM_WEBHOOK_SECRET` (1-256 chars; letters, numbers, underscores or hyphens).
 7. Keep `ALLOW_DEV_AUTH=false`.
