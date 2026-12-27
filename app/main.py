@@ -1,23 +1,34 @@
+import hmac
 import json
+import os
+from contextlib import asynccontextmanager
+
 from dotenv import load_dotenv
 load_dotenv()
-from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException
+
+from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
+from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+
 from app.db import init_db, SessionLocal, Project, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
 from app.generator import generate_package
+from app.bot import bot, dp, configure_webhook, WEBHOOK_SECRET
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    if bot is not None:
+        await configure_webhook()
     yield
+    if bot is not None:
+        await bot.session.close()
 
-app = FastAPI(title="FRAMEFLOW API", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="FRAMEFLOW API", version="1.3.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 async def db_session():
@@ -31,7 +42,21 @@ async def home():
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "service": "frameflow", "version": "1.2.0"}
+    return {"ok": True, "service": "frameflow", "version": "1.3.0"}
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    if bot is None:
+        raise HTTPException(503, "Telegram bot is not configured")
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not WEBHOOK_SECRET or not hmac.compare_digest(supplied, WEBHOOK_SECRET):
+        raise HTTPException(403, "Invalid Telegram webhook secret")
+    try:
+        update = Update.model_validate(await request.json(), context={"bot": bot})
+    except Exception:
+        raise HTTPException(400, "Invalid Telegram update payload")
+    await dp.feed_update(bot, update)
+    return {"ok": True}
 
 @app.get("/api/me")
 async def me(user: dict = Depends(current_user)):
@@ -43,7 +68,7 @@ async def create_project(req: GenerateRequest, user: dict = Depends(current_user
         package = await generate_package(req)
     except RuntimeError as e:
         if str(e) == "AI_NOT_CONFIGURED":
-            raise HTTPException(503, "AI is not configured. Add OPENAI_API_KEY to .env")
+            raise HTTPException(503, "AI is not configured. Add OPENAI_API_KEY to environment variables")
         raise
     except Exception as e:
         raise HTTPException(502, f"Generation failed: {str(e)[:250]}")
