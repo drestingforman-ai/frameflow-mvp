@@ -234,6 +234,33 @@ async def create_export_ticket(project_id: int, user: dict = Depends(current_use
     return {"url": f"/download/{token}", "filename": f"frameflow-{project_id}.zip", "expires_in": 300}
 
 
+
+@app.post("/api/projects/{project_id}/export-json-ticket")
+async def create_export_json_ticket(project_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    project = await get_owned_project(db, project_id, str(user["id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    token = _make_download_token(project_id, str(user["id"]))
+    return {"url": f"/download-json/{token}", "filename": f"frameflow-{project_id}.json", "expires_in": 300}
+
+
+@app.get("/download-json/{token}")
+async def download_project_json(token: str, db: AsyncSession = Depends(db_session)):
+    payload = _read_download_token(token)
+    project = await get_owned_project(db, int(payload["project_id"]), str(payload["owner_id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    content = json.dumps(json.loads(project.payload), ensure_ascii=False, indent=2)
+    return Response(
+        content=content,
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="frameflow-{project.id}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @app.get("/download/{token}")
 async def download_project_zip(token: str, db: AsyncSession = Depends(db_session)):
     payload = _read_download_token(token)
