@@ -17,9 +17,10 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from aiogram.types import Update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
+from datetime import datetime, timezone
 
-from app.db import init_db, SessionLocal, Project, get_owned_project
+from app.db import init_db, SessionLocal, Project, UsageEvent, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
 from app.generator import generate_package
@@ -37,7 +38,18 @@ async def lifespan(app: FastAPI):
     if bot is not None:
         await bot.session.close()
 
-app = FastAPI(title="FRAMEFLOW API", version="1.3.0", lifespan=lifespan)
+FREE_MONTHLY_LIMIT = int(os.getenv("FREE_MONTHLY_LIMIT", "2"))
+PRO_MONTHLY_LIMIT = int(os.getenv("PRO_MONTHLY_LIMIT", "50"))
+
+def current_usage_period():
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+async def usage_snapshot(db, owner_id: str):
+    period = current_usage_period()
+    count = await db.scalar(select(func.count(UsageEvent.id)).where(UsageEvent.owner_id == owner_id, UsageEvent.period == period)) or 0
+    return {"plan": "free", "used": int(count), "limit": FREE_MONTHLY_LIMIT, "remaining": max(0, FREE_MONTHLY_LIMIT - int(count)), "period": period}
+
+app = FastAPI(title="FRAMEFLOW API", version="1.4.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 async def db_session():
@@ -68,11 +80,16 @@ async def telegram_webhook(request: Request):
     return {"ok": True}
 
 @app.get("/api/me")
-async def me(user: dict = Depends(current_user)):
-    return {"id": str(user["id"]), "first_name": user.get("first_name", ""), "username": user.get("username")}
+async def me(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    usage = await usage_snapshot(db, str(user["id"]))
+    return {"id": str(user["id"]), "first_name": user.get("first_name", ""), "username": user.get("username"), **usage}
 
 @app.post("/api/projects/generate")
 async def create_project(req: GenerateRequest, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    owner_id = str(user["id"])
+    usage = await usage_snapshot(db, owner_id)
+    if usage["used"] >= usage["limit"]:
+        raise HTTPException(429, f"Лимит бесплатного тарифа исчерпан: {usage['limit']} проекта в месяц. PRO скоро появится.")
     try:
         package = await generate_package(req)
     except RuntimeError as e:
@@ -84,9 +101,10 @@ async def create_project(req: GenerateRequest, user: dict = Depends(current_user
     project = Project(owner_id=str(user["id"]), title=package.title, idea=req.idea, style=req.style,
                       aspect_ratio=req.aspect_ratio, payload=package.model_dump_json())
     db.add(project)
+    db.add(UsageEvent(owner_id=owner_id, period=current_usage_period()))
     await db.commit()
     await db.refresh(project)
-    return {"id": project.id, "package": package.model_dump()}
+    return {"id": project.id, "package": package.model_dump(), "usage": await usage_snapshot(db, owner_id)}
 
 @app.get("/api/projects")
 async def list_projects(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
