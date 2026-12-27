@@ -72,3 +72,19 @@ Ensure each scene advances the plot and style/character continuity is explicit.
     for i, scene in enumerate(package.scenes, 1):
         scene.number = i
     return package
+
+
+async def regenerate_single_scene(scene: dict, instructions: str, package: dict) -> dict:
+    api_key = os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("AI_NOT_CONFIGURED")
+    client = AsyncOpenAI(api_key=api_key, base_url=os.getenv("AI_BASE_URL", "https://api.openai.com/v1").strip())
+    model = (os.getenv("AI_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-4.1-mini").strip()
+    prompt = f"""Revise exactly ONE scene in this existing short-video storyboard. Return only JSON with keys: title, story, visual_prompt, animation_prompt, camera, sound, duration_seconds. Preserve scene number and narrative continuity. Keep character appearances consistent with the visual bible. Do not rewrite other scenes.\nVISUAL BIBLE: {package.get('style_guide','')}\nCHARACTERS: {json.dumps(package.get('characters', []), ensure_ascii=False)}\nPREVIOUS SCENES: {json.dumps([s for s in package.get('scenes', []) if int(s.get('number',0)) < int(scene.get('number',0))], ensure_ascii=False)}\nNEXT SCENES: {json.dumps([s for s in package.get('scenes', []) if int(s.get('number',0)) > int(scene.get('number',0))], ensure_ascii=False)}\nCURRENT SCENE: {json.dumps(scene, ensure_ascii=False)}\nUSER CHANGE REQUEST: {instructions}"""
+    response = await client.chat.completions.create(model=model, temperature=0.7, max_completion_tokens=1800, response_format={"type":"json_object"}, extra_body={"reasoning_format":"hidden"}, messages=[{"role":"system","content":"You are a professional storyboard editor. Return valid JSON only."},{"role":"user","content":prompt}])
+    revised = json.loads(response.choices[0].message.content or "{}")
+    required = {"title","story","visual_prompt","animation_prompt","camera","sound","duration_seconds"}
+    if not required.issubset(revised):
+        raise ValueError("Incomplete scene revision")
+    revised["number"] = scene["number"]
+    return revised
