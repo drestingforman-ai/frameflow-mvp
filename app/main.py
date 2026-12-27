@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime, timezone
 
-from app.db import init_db, SessionLocal, Project, UsageEvent, get_owned_project
+from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
 from app.generator import generate_package
@@ -40,6 +40,8 @@ async def lifespan(app: FastAPI):
 
 FREE_MONTHLY_LIMIT = int(os.getenv("FREE_MONTHLY_LIMIT", "2"))
 PRO_MONTHLY_LIMIT = int(os.getenv("PRO_MONTHLY_LIMIT", "50"))
+PRO_PRICE_STARS = int(os.getenv("PRO_PRICE_STARS", "250"))
+PRO_DURATION_DAYS = int(os.getenv("PRO_DURATION_DAYS", "30"))
 
 def current_usage_period():
     return datetime.now(timezone.utc).strftime("%Y-%m")
@@ -47,7 +49,24 @@ def current_usage_period():
 async def usage_snapshot(db, owner_id: str):
     period = current_usage_period()
     count = await db.scalar(select(func.count(UsageEvent.id)).where(UsageEvent.owner_id == owner_id, UsageEvent.period == period)) or 0
-    return {"plan": "free", "used": int(count), "limit": FREE_MONTHLY_LIMIT, "remaining": max(0, FREE_MONTHLY_LIMIT - int(count)), "period": period}
+    subscription = await db.get(Subscription, owner_id)
+    now = datetime.now(timezone.utc)
+    expires_at = subscription.expires_at if subscription else None
+    if expires_at and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    is_pro = bool(subscription and subscription.plan == "pro" and expires_at and expires_at > now)
+    plan = "pro" if is_pro else "free"
+    limit = PRO_MONTHLY_LIMIT if is_pro else FREE_MONTHLY_LIMIT
+    return {
+        "plan": plan,
+        "used": int(count),
+        "limit": limit,
+        "remaining": max(0, limit - int(count)),
+        "period": period,
+        "pro_expires_at": expires_at.isoformat() if is_pro else None,
+        "pro_price_stars": PRO_PRICE_STARS,
+        "pro_duration_days": PRO_DURATION_DAYS,
+    }
 
 app = FastAPI(title="FRAMEFLOW API", version="1.4.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
@@ -89,7 +108,7 @@ async def create_project(req: GenerateRequest, user: dict = Depends(current_user
     owner_id = str(user["id"])
     usage = await usage_snapshot(db, owner_id)
     if usage["used"] >= usage["limit"]:
-        raise HTTPException(429, f"Лимит бесплатного тарифа исчерпан: {usage['limit']} проекта в месяц. PRO скоро появится.")
+        raise HTTPException(429, f"Лимит тарифа {usage['plan'].upper()} исчерпан: {usage['limit']} генераций в месяц.")
     try:
         package = await generate_package(req)
     except RuntimeError as e:
