@@ -3,7 +3,7 @@ from pathlib import Path
 from datetime import datetime
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy import String, Text, Integer, DateTime, func, select
+from sqlalchemy import String, Text, Integer, DateTime, func, select, inspect
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./data/frameflow.db")
 if DATABASE_URL.startswith("postgres://"):
@@ -39,6 +39,11 @@ class Project(Base):
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        def add_usage_tier(sync_conn):
+            columns = {column["name"] for column in inspect(sync_conn).get_columns("usage_events")}
+            if "tier" not in columns:
+                sync_conn.exec_driver_sql("ALTER TABLE usage_events ADD COLUMN tier VARCHAR(10) NOT NULL DEFAULT 'free'")
+        await conn.run_sync(add_usage_tier)
 
 async def get_owned_project(db, project_id: int, owner_id: str):
     result = await db.execute(select(Project).where(Project.id == project_id, Project.owner_id == owner_id))
@@ -50,6 +55,7 @@ class UsageEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(100), index=True)
     period: Mapped[str] = mapped_column(String(7), index=True)
+    tier: Mapped[str] = mapped_column(String(10), default="free", server_default="free", index=True)
     created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
