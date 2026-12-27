@@ -22,10 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime, timezone
 
-from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, Payment, Favorite, get_owned_project
+from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, Payment, Favorite, SceneEditEvent, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
-from app.generator import generate_package
+from app.generator import generate_package, regenerate_single_scene
 from app.bot import bot, dp, configure_webhook, WEBHOOK_SECRET, APP_BASE_URL
 
 @asynccontextmanager
@@ -183,6 +183,50 @@ async def regenerate_project(project_id: int, req: GenerateRequest, user: dict =
     db.add(UsageEvent(owner_id=owner_id, period=current_usage_period(), tier=usage["plan"]))
     await db.commit()
     return {"id": project.id, "package": package.model_dump(), "usage": await usage_snapshot(db, owner_id)}
+
+
+@app.post("/api/projects/{project_id}/scenes/{scene_number}/regenerate")
+async def regenerate_scene(project_id: int, scene_number: int, data: dict = Body(...), user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    owner_id = str(user["id"])
+    project = await get_owned_project(db, project_id, owner_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    instructions = str(data.get("instructions", "")).strip()
+    if len(instructions) < 5 or len(instructions) > 500:
+        raise HTTPException(422, "Опиши, что изменить (от 5 до 500 символов).")
+    usage = await usage_snapshot(db, owner_id)
+    period = current_usage_period()
+    edit_limit = 25 if usage["plan"] == "pro" else 5
+    used = int(await db.scalar(select(func.count(SceneEditEvent.id)).where(
+        SceneEditEvent.owner_id == owner_id, SceneEditEvent.period == period, SceneEditEvent.tier == usage["plan"]
+    )) or 0)
+    scene_used = int(await db.scalar(select(func.count(SceneEditEvent.id)).where(
+        SceneEditEvent.owner_id == owner_id, SceneEditEvent.project_id == project_id,
+        SceneEditEvent.scene_number == scene_number, SceneEditEvent.period == period, SceneEditEvent.tier == usage["plan"]
+    )) or 0)
+    if used >= edit_limit:
+        raise HTTPException(429, f"Лимит точечных правок {usage['plan'].upper()} исчерпан: {edit_limit} в месяц. Полная генерация учитывается отдельно.")
+    if scene_used >= 2:
+        raise HTTPException(429, "Эту сцену уже меняли 2 раза в этом месяце. Попробуй в следующем месяце.")
+    package = json.loads(project.payload)
+    scenes = package.get("scenes", [])
+    index = next((i for i, s in enumerate(scenes) if int(s.get("number", 0)) == scene_number), None)
+    if index is None:
+        raise HTTPException(404, "Scene not found")
+    try:
+        revised = await regenerate_single_scene(scenes[index], instructions, package)
+    except RuntimeError as e:
+        if str(e) == "AI_NOT_CONFIGURED":
+            raise HTTPException(503, "AI is not configured")
+        raise
+    except Exception as e:
+        logging.exception("Single scene revision failed")
+        raise HTTPException(502, f"Scene revision failed: {str(e)[:200]}")
+    scenes[index] = revised
+    project.payload = json.dumps(package, ensure_ascii=False)
+    db.add(SceneEditEvent(owner_id=owner_id, project_id=project_id, scene_number=scene_number, period=period, tier=usage["plan"]))
+    await db.commit()
+    return {"id": project.id, "package": package, "edits_used": used + 1, "edits_limit": edit_limit, "scene_edits_used": scene_used + 1, "scene_edits_limit": 2}
 
 
 @app.get("/api/projects")
