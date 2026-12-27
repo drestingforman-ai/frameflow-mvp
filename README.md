@@ -48,6 +48,7 @@ Render Free web services sleep after 15 minutes without inbound traffic and can 
 - `GET /api/projects`
 - `GET /api/projects/{id}`
 - `GET /api/projects/{id}/export.json`
+- `GET /api/projects/{id}/export.zip` (story.txt, scenes.json, image-prompts.txt, animation-prompts.txt, production-plan.txt)
 - `POST /telegram/webhook`
 
 Authenticated Mini App endpoints require the `X-Telegram-Init-Data` header. The Telegram webhook endpoint requires the configured webhook secret header.
