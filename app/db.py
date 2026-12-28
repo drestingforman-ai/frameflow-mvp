@@ -102,3 +102,13 @@ class SceneEditEvent(Base):
     period: Mapped[str] = mapped_column(String(7), index=True)
     tier: Mapped[str] = mapped_column(String(10), default="free", server_default="free")
     created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SceneVersion(Base):
+    __tablename__ = "scene_versions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(100), index=True)
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
+    scene_number: Mapped[int] = mapped_column(Integer, index=True)
+    scene_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
