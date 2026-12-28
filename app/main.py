@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from datetime import datetime, timezone
 
-from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, Payment, Favorite, SceneEditEvent, get_owned_project
+from app.db import init_db, SessionLocal, Project, UsageEvent, Subscription, Payment, Favorite, SceneEditEvent, SceneVersion, get_owned_project
 from app.auth import current_user
 from app.schemas import GenerateRequest
 from app.generator import generate_package, regenerate_single_scene
@@ -236,11 +236,54 @@ async def regenerate_scene(project_id: int, scene_number: int, data: dict = Body
     except Exception as e:
         logging.exception("Single scene revision failed")
         raise HTTPException(502, f"Scene revision failed: {str(e)[:200]}")
+    db.add(SceneVersion(owner_id=owner_id, project_id=project_id, scene_number=scene_number, scene_json=json.dumps(scenes[index], ensure_ascii=False)))
     scenes[index] = revised
     project.payload = json.dumps(package, ensure_ascii=False)
     db.add(SceneEditEvent(owner_id=owner_id, project_id=project_id, scene_number=scene_number, period=period, tier=usage["plan"]))
     await db.commit()
     return {"id": project.id, "package": package, "edits_used": used + 1, "edits_limit": edit_limit, "scene_edits_used": scene_used + 1, "scene_edits_limit": 2}
+
+@app.get("/api/projects/{project_id}/scenes/{scene_number}/versions")
+async def list_scene_versions(project_id: int, scene_number: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    owner_id = str(user["id"])
+    project = await get_owned_project(db, project_id, owner_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    package = json.loads(project.payload)
+    if not any(int(s.get("number", 0)) == scene_number for s in package.get("scenes", [])):
+        raise HTTPException(404, "Scene not found")
+    result = await db.execute(select(SceneVersion).where(
+        SceneVersion.owner_id == owner_id, SceneVersion.project_id == project_id,
+        SceneVersion.scene_number == scene_number,
+    ).order_by(SceneVersion.id.desc()).limit(10))
+    return [{"id": v.id, "created_at": v.created_at.isoformat() if v.created_at else None,
+             "title": json.loads(v.scene_json).get("title", f"Сцена {scene_number}"),
+             "story_preview": json.loads(v.scene_json).get("story", "")[:180]} for v in result.scalars().all()]
+
+@app.post("/api/projects/{project_id}/scenes/{scene_number}/versions/{version_id}/restore")
+async def restore_scene_version(project_id: int, scene_number: int, version_id: int, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    owner_id = str(user["id"])
+    project = await get_owned_project(db, project_id, owner_id)
+    if not project:
+        raise HTTPException(404, "Project not found")
+    version = await db.scalar(select(SceneVersion).where(
+        SceneVersion.id == version_id, SceneVersion.owner_id == owner_id,
+        SceneVersion.project_id == project_id, SceneVersion.scene_number == scene_number,
+    ))
+    if not version:
+        raise HTTPException(404, "Версия не найдена")
+    package = json.loads(project.payload)
+    scenes = package.get("scenes", [])
+    index = next((i for i, s in enumerate(scenes) if int(s.get("number", 0)) == scene_number), None)
+    if index is None:
+        raise HTTPException(404, "Scene not found")
+    restored = json.loads(version.scene_json)
+    restored["number"] = scene_number
+    db.add(SceneVersion(owner_id=owner_id, project_id=project_id, scene_number=scene_number, scene_json=json.dumps(scenes[index], ensure_ascii=False)))
+    scenes[index] = restored
+    project.payload = json.dumps(package, ensure_ascii=False)
+    await db.commit()
+    return {"id": project.id, "package": package, "restored_version_id": version_id}
 
 
 @app.get("/api/projects")
