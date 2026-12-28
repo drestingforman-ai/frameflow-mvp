@@ -285,6 +285,24 @@ async def restore_scene_version(project_id: int, scene_number: int, version_id: 
     await db.commit()
     return {"id": project.id, "package": package, "restored_version_id": version_id}
 
+@app.patch("/api/projects/{project_id}/scenes/{scene_number}/status")
+async def update_scene_status(project_id: int, scene_number: int, data: dict = Body(...), user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
+    project = await get_owned_project(db, project_id, str(user["id"]))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    status = str(data.get("status", ""))
+    allowed = {"not_started", "image_ready", "animation_ready", "completed"}
+    if status not in allowed:
+        raise HTTPException(422, "Invalid production status")
+    package = json.loads(project.payload)
+    scene = next((s for s in package.get("scenes", []) if int(s.get("number", 0)) == scene_number), None)
+    if scene is None:
+        raise HTTPException(404, "Scene not found")
+    scene["production_status"] = status
+    project.payload = json.dumps(package, ensure_ascii=False)
+    await db.commit()
+    return {"ok": True, "scene_number": scene_number, "status": status}
+
 
 @app.get("/api/projects")
 async def list_projects(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
