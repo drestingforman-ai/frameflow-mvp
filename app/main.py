@@ -133,8 +133,22 @@ async def create_pro_invoice(user: dict = Depends(current_user), db: AsyncSessio
 
 @app.get("/api/me")
 async def me(user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
-    usage = await usage_snapshot(db, str(user["id"]))
-    return {"id": str(user["id"]), "first_name": user.get("first_name", ""), "username": user.get("username"), **usage}
+    owner_id = str(user["id"])
+    usage = await usage_snapshot(db, owner_id)
+    edit_limit = 25 if usage["plan"] == "pro" else 5
+    edit_used = int(await db.scalar(select(func.count(SceneEditEvent.id)).where(
+        SceneEditEvent.owner_id == owner_id,
+        SceneEditEvent.period == current_usage_period(),
+        SceneEditEvent.tier == usage["plan"],
+    )) or 0)
+    return {
+        "id": owner_id, "first_name": user.get("first_name", ""),
+        "username": user.get("username"), **usage,
+        "scene_edits_used": edit_used,
+        "scene_edits_limit": edit_limit,
+        "scene_edits_remaining": max(0, edit_limit - edit_used),
+        "scene_edits_per_scene_limit": 2,
+    }
 
 @app.post("/api/projects/generate")
 async def create_project(req: GenerateRequest, user: dict = Depends(current_user), db: AsyncSession = Depends(db_session)):
