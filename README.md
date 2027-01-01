@@ -72,6 +72,9 @@ For Groq:
 - Set `AI_MODEL=openai/gpt-oss-120b`.
 - The current Groq Free plan has model-specific request/token limits. Check the Limits page in your Groq console before relying on it for customers.
 - Keep `OPENAI_API_KEY` unset if you do not want to use OpenAI. The legacy variable remains supported as a fallback.
+## Why it matters
+
+FrameFlow helps content creators prepare prompts for specific scenarios through a Telegram bot. It makes prompt preparation easier and more structured. The project is designed to support content creation workflows. A small team currently uses the bot to work with prompts and scenarios. FrameFlow continues to evolve through the addition of new features. The goal is to make the process of preparing prompts more convenient and useful for content creators.
 
 Groq's OpenAI compatibility and JSON mode are documented at:
 - https://console.groq.com/docs/openai
